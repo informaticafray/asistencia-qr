@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Lector de QR</title>
+<title>Pase de lista</title>
 <style>
   body {
     font-family: Arial, sans-serif;
@@ -12,33 +12,40 @@
     color: #14213d;
     text-align: center;
   }
-  h1 {
-    font-size: 22px;
-  }
+  h1 { font-size: 22px; }
+  h2 { font-size: 18px; margin-top: 25px; }
   video {
     width: 100%;
     max-width: 400px;
     background: #000;
     border-radius: 10px;
   }
-  button {
-    font-size: 18px;
-    padding: 12px 24px;
-    margin: 10px;
+  button, .boton-archivo {
+    display: inline-block;
+    font-size: 16px;
+    padding: 12px 20px;
+    margin: 6px;
     border: none;
     border-radius: 8px;
     background: #1d4ed8;
     color: white;
+    cursor: pointer;
   }
+  .boton-archivo input { display: none; }
+  .gris { background: #6b7280; }
   #resultado {
-    font-size: 24px;
+    font-size: 22px;
     font-weight: bold;
-    margin: 15px 0;
+    margin: 15px auto;
+    padding: 12px;
+    border-radius: 10px;
+    max-width: 400px;
     min-height: 30px;
   }
-  #mensaje {
-    color: #c0262d;
-  }
+  .ok     { background: #d1fae5; color: #065f46; }  /* verde: registrado */
+  .repe   { background: #fef3c7; color: #92400e; }  /* amarillo: ya había pasado */
+  .error  { background: #fee2e2; color: #991b1b; }  /* rojo: no existe */
+  .info   { color: #555; font-size: 14px; }
   ul {
     list-style: none;
     padding: 0;
@@ -54,16 +61,26 @@
 </head>
 <body>
 
-<h1>Lector de QR</h1>
+<h1>Pase de lista</h1>
 
+<!-- 1. Cargar la lista de alumnos (se guarda solo en este teléfono) -->
+<label class="boton-archivo gris">
+  Cargar lista de alumnos (CSV)
+  <input type="file" id="archivoLista" accept=".csv,.txt">
+</label>
+<p class="info" id="infoLista"></p>
+
+<!-- 2. Cámara -->
 <video id="camara" playsinline muted></video>
 <br>
 <button id="btnIniciar">Iniciar cámara</button>
-
 <div id="resultado"></div>
-<p id="mensaje"></p>
+<p class="info" id="mensaje"></p>
 
-<h2>Códigos leídos</h2>
+<!-- 3. Asistencia del día -->
+<h2>Asistencia de hoy: <span id="contador">0</span></h2>
+<button id="btnDescargar">Descargar asistencia (CSV)</button>
+<button id="btnBorrar" class="gris">Borrar día</button>
 <ul id="leidos"></ul>
 
 <script>
@@ -72,24 +89,81 @@ const video = document.getElementById('camara');
 const resultado = document.getElementById('resultado');
 const mensaje = document.getElementById('mensaje');
 const leidos = document.getElementById('leidos');
+const contador = document.getElementById('contador');
+const infoLista = document.getElementById('infoLista');
 
-let detector = null;     // el lector de códigos de Chrome
-let ultimoCodigo = '';   // para no leer el mismo código muchas veces seguidas
+let detector = null;
+let ultimoCodigo = '';
 let ultimaHora = 0;
 
-// ---------- 2. Revisar que el navegador tenga lector de QR ----------
+// ---------- 2. Fecha de hoy, para separar la asistencia por día ----------
+function fechaHoy() {
+  const d = new Date();
+  const mes = String(d.getMonth() + 1).padStart(2, '0');
+  const dia = String(d.getDate()).padStart(2, '0');
+  return d.getFullYear() + '-' + mes + '-' + dia;   // ejemplo: 2026-12-02
+}
+
+// ---------- 3. Guardar y leer datos en el teléfono (localStorage) ----------
+function leer(clave, porDefecto) {
+  const texto = localStorage.getItem(clave);
+  return texto ? JSON.parse(texto) : porDefecto;
+}
+function guardar(clave, valor) {
+  localStorage.setItem(clave, JSON.stringify(valor));
+}
+
+// La lista de alumnos es un objeto: { "CCFJS-2026-0101": {nombre, grupo}, ... }
+let alumnos = leer('alumnos', {});
+// La asistencia de hoy es un arreglo: [ {matricula, nombre, grupo, hora}, ... ]
+let asistencia = leer('asistencia-' + fechaHoy(), []);
+
+// ---------- 4. Cargar la lista desde un archivo CSV ----------
+// Mismo formato que el generador: matrícula, nombre, grupo
+function cargarLista(texto) {
+  const nueva = {};
+  for (const linea of texto.split(/\r?\n/)) {
+    if (linea.trim() === '') continue;
+    const partes = linea.split(/,|;|\t/);
+    const matricula = partes[0].trim();
+    if (matricula.toLowerCase().startsWith('matr')) continue;  // saltar encabezado
+    nueva[matricula] = {
+      nombre: (partes[1] || '').trim(),
+      grupo: (partes[2] || '').trim()
+    };
+  }
+  alumnos = nueva;
+  guardar('alumnos', alumnos);
+  mostrarInfoLista();
+}
+
+function mostrarInfoLista() {
+  const total = Object.keys(alumnos).length;
+  infoLista.textContent = total > 0
+    ? total + ' alumnos en la lista'
+    : 'Todavía no hay lista de alumnos cargada';
+}
+
+document.getElementById('archivoLista').addEventListener('change', evento => {
+  const archivo = evento.target.files[0];
+  if (!archivo) return;
+  const lector = new FileReader();
+  lector.onload = () => cargarLista(lector.result);
+  lector.readAsText(archivo, 'utf-8');
+});
+
+// ---------- 5. Cámara y lector de QR ----------
 if ('BarcodeDetector' in window) {
   detector = new BarcodeDetector({ formats: ['qr_code'] });
 } else {
   mensaje.textContent = 'Este navegador no puede leer QR. Usa Chrome en un teléfono Android.';
 }
 
-// ---------- 3. Encender la cámara de atrás ----------
 async function iniciarCamara() {
   if (!detector) return;
   try {
     const stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: 'environment' }   // 'environment' = cámara trasera
+      video: { facingMode: 'environment' }
     });
     video.srcObject = stream;
     await video.play();
@@ -101,43 +175,93 @@ async function iniciarCamara() {
   }
 }
 
-// ---------- 4. Buscar un QR en la imagen, una y otra vez ----------
 async function buscarCodigo() {
   try {
     const codigos = await detector.detect(video);
-    if (codigos.length > 0) {
-      codigoLeido(codigos[0].rawValue);
-    }
-  } catch (error) {
-    // si un cuadro de video falla, simplemente seguimos con el siguiente
-  }
-  setTimeout(buscarCodigo, 300);   // volver a revisar en 0.3 segundos
+    if (codigos.length > 0) codigoLeido(codigos[0].rawValue);
+  } catch (error) {}
+  setTimeout(buscarCodigo, 300);
 }
 
-// ---------- 5. Qué hacer cuando se lee un código ----------
+// ---------- 6. Registrar la asistencia ----------
 function codigoLeido(codigo) {
   const ahora = Date.now();
-
-  // Ignorar si es el mismo código de hace menos de 3 segundos
   if (codigo === ultimoCodigo && ahora - ultimaHora < 3000) return;
   ultimoCodigo = codigo;
   ultimaHora = ahora;
 
-  // Mostrar la matrícula en grande
-  resultado.textContent = '✔ ' + codigo;
+  const alumno = alumnos[codigo];
 
-  // Vibrar el teléfono (si se puede)
-  if (navigator.vibrate) navigator.vibrate(200);
+  // a) La matrícula no está en la lista
+  if (!alumno) {
+    avisar('✖ ' + codigo + ' no está en la lista', 'error', [100, 100, 100]);
+    return;
+  }
 
-  // Agregar a la lista con la hora
-  const hora = new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' });
-  const li = document.createElement('li');
-  li.textContent = hora + ' — ' + codigo;
-  leidos.prepend(li);   // el más reciente arriba
+  // b) Ya había pasado hoy
+  const yaPaso = asistencia.find(r => r.matricula === codigo);
+  if (yaPaso) {
+    avisar('⚠ ' + alumno.nombre + ' ya pasó a las ' + yaPaso.hora, 'repe', [100, 50, 100]);
+    return;
+  }
+
+  // c) Todo bien: guardar
+  const hora = new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', hour12: false });
+  asistencia.push({ matricula: codigo, nombre: alumno.nombre, grupo: alumno.grupo, hora: hora });
+  guardar('asistencia-' + fechaHoy(), asistencia);
+
+  avisar('✔ ' + alumno.nombre + ' — ' + alumno.grupo, 'ok', 200);
+  mostrarAsistencia();
 }
 
-// ---------- 6. Botón ----------
+function avisar(texto, tipo, vibracion) {
+  resultado.textContent = texto;
+  resultado.className = tipo;
+  if (navigator.vibrate) navigator.vibrate(vibracion);
+}
+
+// ---------- 7. Mostrar la lista del día ----------
+function mostrarAsistencia() {
+  leidos.innerHTML = '';
+  for (let i = asistencia.length - 1; i >= 0; i--) {   // el más reciente arriba
+    const r = asistencia[i];
+    const li = document.createElement('li');
+    li.textContent = r.hora + ' — ' + r.nombre + ' (' + r.grupo + ')';
+    leidos.appendChild(li);
+  }
+  contador.textContent = asistencia.length;
+}
+
+// ---------- 8. Descargar el CSV para control escolar ----------
+function descargarCSV() {
+  let csv = 'matricula,nombre,grupo,fecha,hora\n';
+  for (const r of asistencia) {
+    csv += [r.matricula, r.nombre, r.grupo, fechaHoy(), r.hora].join(',') + '\n';
+  }
+  // '﻿' al inicio hace que Excel respete los acentos
+  const archivo = new Blob(['﻿' + csv], { type: 'text/csv' });
+  const enlace = document.createElement('a');
+  enlace.href = URL.createObjectURL(archivo);
+  enlace.download = 'asistencia-' + fechaHoy() + '.csv';
+  enlace.click();
+}
+
+function borrarDia() {
+  if (!confirm('¿Borrar la asistencia de hoy? Descárgala antes si la necesitas.')) return;
+  asistencia = [];
+  guardar('asistencia-' + fechaHoy(), asistencia);
+  mostrarAsistencia();
+  resultado.textContent = '';
+  resultado.className = '';
+}
+
+// ---------- 9. Botones y arranque ----------
 document.getElementById('btnIniciar').addEventListener('click', iniciarCamara);
+document.getElementById('btnDescargar').addEventListener('click', descargarCSV);
+document.getElementById('btnBorrar').addEventListener('click', borrarDia);
+
+mostrarInfoLista();
+mostrarAsistencia();
 </script>
 </body>
 </html>
