@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lector de QR</title>
+<style>
+  body {
+    font-family: Arial, sans-serif;
+    margin: 0;
+    padding: 15px;
+    color: #14213d;
+    text-align: center;
+  }
+  h1 {
+    font-size: 22px;
+  }
+  video {
+    width: 100%;
+    max-width: 400px;
+    background: #000;
+    border-radius: 10px;
+  }
+  button {
+    font-size: 18px;
+    padding: 12px 24px;
+    margin: 10px;
+    border: none;
+    border-radius: 8px;
+    background: #1d4ed8;
+    color: white;
+  }
+  #resultado {
+    font-size: 24px;
+    font-weight: bold;
+    margin: 15px 0;
+    min-height: 30px;
+  }
+  #mensaje {
+    color: #c0262d;
+  }
+  ul {
+    list-style: none;
+    padding: 0;
+    max-width: 400px;
+    margin: 0 auto;
+    text-align: left;
+  }
+  li {
+    border-bottom: 1px solid #ddd;
+    padding: 8px 4px;
+  }
+</style>
+</head>
+<body>
+
+<h1>Lector de QR</h1>
+
+<video id="camara" playsinline muted></video>
+<br>
+<button id="btnIniciar">Iniciar cámara</button>
+
+<div id="resultado"></div>
+<p id="mensaje"></p>
+
+<h2>Códigos leídos</h2>
+<ul id="leidos"></ul>
+
+<script>
+// ---------- 1. Referencias a los elementos ----------
+const video = document.getElementById('camara');
+const resultado = document.getElementById('resultado');
+const mensaje = document.getElementById('mensaje');
+const leidos = document.getElementById('leidos');
+
+let detector = null;     // el lector de códigos de Chrome
+let ultimoCodigo = '';   // para no leer el mismo código muchas veces seguidas
+let ultimaHora = 0;
+
+// ---------- 2. Revisar que el navegador tenga lector de QR ----------
+if ('BarcodeDetector' in window) {
+  detector = new BarcodeDetector({ formats: ['qr_code'] });
+} else {
+  mensaje.textContent = 'Este navegador no puede leer QR. Usa Chrome en un teléfono Android.';
+}
+
+// ---------- 3. Encender la cámara de atrás ----------
+async function iniciarCamara() {
+  if (!detector) return;
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: 'environment' }   // 'environment' = cámara trasera
+    });
+    video.srcObject = stream;
+    await video.play();
+    mensaje.textContent = '';
+    document.getElementById('btnIniciar').style.display = 'none';
+    buscarCodigo();
+  } catch (error) {
+    mensaje.textContent = 'No se pudo abrir la cámara: ' + error.message;
+  }
+}
+
+// ---------- 4. Buscar un QR en la imagen, una y otra vez ----------
+async function buscarCodigo() {
+  try {
+    const codigos = await detector.detect(video);
+    if (codigos.length > 0) {
+      codigoLeido(codigos[0].rawValue);
+    }
+  } catch (error) {
+    // si un cuadro de video falla, simplemente seguimos con el siguiente
+  }
+  setTimeout(buscarCodigo, 300);   // volver a revisar en 0.3 segundos
+}
+
+// ---------- 5. Qué hacer cuando se lee un código ----------
+function codigoLeido(codigo) {
+  const ahora = Date.now();
+
+  // Ignorar si es el mismo código de hace menos de 3 segundos
+  if (codigo === ultimoCodigo && ahora - ultimaHora < 3000) return;
+  ultimoCodigo = codigo;
+  ultimaHora = ahora;
+
+  // Mostrar la matrícula en grande
+  resultado.textContent = '✔ ' + codigo;
+
+  // Vibrar el teléfono (si se puede)
+  if (navigator.vibrate) navigator.vibrate(200);
+
+  // Agregar a la lista con la hora
+  const hora = new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' });
+  const li = document.createElement('li');
+  li.textContent = hora + ' — ' + codigo;
+  leidos.prepend(li);   // el más reciente arriba
+}
+
+// ---------- 6. Botón ----------
+document.getElementById('btnIniciar').addEventListener('click', iniciarCamara);
+</script>
+</body>
+</html>
